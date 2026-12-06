@@ -1,11 +1,15 @@
-use std::path::{Path, PathBuf};
-use std::fs;
 use std::collections::HashMap;
-use std::error::Error;
 use std::env;
-use serde::{Deserialize, Serialize};
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+
+use nyamedia_bot::media_parser::{
+    is_known_media_extension, parse_media_name, MediaKind, ParsedMediaName,
+};
 use regex::Regex;
 use reqwest;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -22,6 +26,10 @@ struct ArchiveRule {
     chinese_name: String,
     target_dir: String,
     pattern: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    media_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    year: Option<u32>,
 }
 
 #[tokio::main]
@@ -47,7 +55,7 @@ fn load_config(path: &str) -> Result<Config, Box<dyn Error>> {
         println!("Config file not found. Creating a new one.");
         String::from("source_dir = \"\"\ntmdb_api_key = \"\"\n")
     });
-    let mut config: Config = toml::from_str(&content)?;
+    let config: Config = toml::from_str(&content)?;
     if config.source_dir.is_empty() {
         return Err("source_dir cannot be empty".into());
     }
@@ -61,13 +69,30 @@ fn save_config(config: &Config, path: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// 结合目录分类前缀（如 tv_US / movie_JP）与文件名解析结果判定媒体类型
+fn resolve_media_kind(category_name: &str, parsed: &ParsedMediaName) -> MediaKind {
+    let lower = category_name.to_ascii_lowercase();
+    if lower.starts_with("movie") {
+        MediaKind::Movie
+    } else if lower.starts_with("tv") || lower.starts_with("anime") {
+        MediaKind::Tv
+    } else {
+        parsed.media_type
+    }
+}
+
 async fn update_rules(config: &mut Config) -> Result<(), Box<dyn Error>> {
     let source_dir = Path::new(&config.source_dir);
-    let mut existing_rules: HashMap<String, ArchiveRule> = config.rules.iter().cloned().map(|r| (r.folder_name.clone(), r)).collect();
+    let mut existing_rules: HashMap<String, ArchiveRule> = config
+        .rules
+        .iter()
+        .cloned()
+        .map(|r| (r.folder_name.clone(), r))
+        .collect();
 
     let mut updated_rules = Vec::new();
 
-    // 双层遍历：先遍历子文件夹（如tv_US, movie_JP等）
+    // 双层遍历：先遍历子文件夹（如 tv_US, movie_JP 等）
     for category_entry in fs::read_dir(source_dir)? {
         let category_entry = category_entry?;
         if category_entry.file_type()?.is_dir() {
@@ -87,14 +112,55 @@ async fn update_rules(config: &mut Config) -> Result<(), Box<dyn Error>> {
                         continue;
                     }
 
-                    // 创建新规则
-                    let chinese_name = extract_name_and_query_tmdb(&media_name, &config.tmdb_api_key).await.unwrap_or_else(|_| String::new());
+                    // 使用「剥洋葱 + 锚点截断」算法解析文件夹名
+                    let parsed = parse_media_name(&media_name);
+                    let media_kind = resolve_media_kind(&category_name, &parsed);
+                    println!(
+                        "Parsed folder '{}': type={:?}, title='{}', cn={:?}, en={:?}, S={:?}, E={:?}, year={:?}, res={:?}, src={:?}, vcodec={:?}, acodec={:?}, group={:?}, confidence={:.2}",
+                        media_name,
+                        media_kind,
+                        parsed.title,
+                        parsed.title_cn,
+                        parsed.title_en,
+                        parsed.season,
+                        parsed.episode,
+                        parsed.year,
+                        parsed.resolution,
+                        parsed.source,
+                        parsed.video_codec,
+                        parsed.audio_codec,
+                        parsed.release_group,
+                        parsed.confidence
+                    );
+
+                    if !parsed.is_confident() {
+                        println!(
+                            "Warning: low confidence ({:.2}) for folder '{}'; manual review or LLM fallback recommended",
+                            parsed.confidence, media_name
+                        );
+                    }
+
+                    // 基于解析出的中/英文候选名与年份查询 TMDB
+                    let chinese_name =
+                        query_tmdb_from_parsed(&parsed, media_kind, &config.tmdb_api_key)
+                            .await
+                            .unwrap_or_else(|err| {
+                                println!("TMDB lookup failed for '{}': {}", media_name, err);
+                                String::new()
+                            });
+
+                    let media_type_str = match media_kind {
+                        MediaKind::Tv => "tv",
+                        MediaKind::Movie => "movie",
+                    };
 
                     updated_rules.push(ArchiveRule {
                         folder_name: full_folder_name,
                         chinese_name,
                         target_dir: format!("/data/{}", category_name), // 根据子文件夹自动生成
                         pattern: String::from(r"S(\d+)E(\d+)"),
+                        media_type: Some(media_type_str.to_string()),
+                        year: parsed.year,
                     });
                 }
             }
@@ -108,37 +174,69 @@ async fn update_rules(config: &mut Config) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-async fn extract_name_and_query_tmdb(folder_name: &str, api_key: &str) -> Result<String, Box<dyn Error>> {
-    // Extract the name part before 'S0x'
-    let re = Regex::new(r"^(.*?)S\d+")?;
-    if let Some(captures) = re.captures(folder_name) {
-        let raw_name = captures.get(1).map_or("", |m| m.as_str()).replace('.', " ");
+async fn query_tmdb_from_parsed(
+    parsed: &ParsedMediaName,
+    media_kind: MediaKind,
+    api_key: &str,
+) -> Result<String, Box<dyn Error>> {
+    if api_key.is_empty() {
+        return Err("tmdb_api_key is empty".into());
+    }
 
-        println!("Extracted name: {}", raw_name);
-        // Query TMDB API
-        if let Ok(chinese_name) = query_tmdb(&raw_name, api_key).await {
-            return Ok(chinese_name);
+    let candidates = parsed.search_candidates();
+    if candidates.is_empty() {
+        return Err("no title candidates extracted".into());
+    }
+
+    // 优先带年份搜索，若未命中则降级为不带年份搜索
+    for candidate in &candidates {
+        if let Some(year) = parsed.year {
+            if let Ok(name) = query_tmdb(candidate, media_kind, Some(year), api_key).await {
+                return Ok(name);
+            }
+        }
+        if let Ok(name) = query_tmdb(candidate, media_kind, None, api_key).await {
+            return Ok(name);
         }
     }
-    Ok(String::new())
+
+    Err("TMDB query returned no matching results".into())
 }
 
-async fn query_tmdb(raw_name: &str, api_key: &str) -> Result<String, Box<dyn Error>> {
-    println!("Querying TMDB for: {}", raw_name);
-    let url = format!(
-        "https://api.themoviedb.org/3/search/tv?language=zh-CN&api_key={}&query={}",
-        api_key,
-        raw_name
+async fn query_tmdb(
+    raw_name: &str,
+    media_kind: MediaKind,
+    year: Option<u32>,
+    api_key: &str,
+) -> Result<String, Box<dyn Error>> {
+    let encoded_query = urlencoding::encode(raw_name);
+    let (endpoint, name_field, year_param) = match media_kind {
+        MediaKind::Tv => ("tv", "name", "first_air_date_year"),
+        MediaKind::Movie => ("movie", "title", "year"),
+    };
+
+    let mut url = format!(
+        "https://api.themoviedb.org/3/search/{}?language=zh-CN&api_key={}&query={}",
+        endpoint, api_key, encoded_query
+    );
+    if let Some(y) = year {
+        url.push_str(&format!("&{}={}", year_param, y));
+    }
+
+    println!(
+        "Querying TMDB ({}) for: '{}' (year={:?})",
+        endpoint, raw_name, year
     );
 
     let response = reqwest::get(&url).await?.text().await?;
-    println!("TMDB response: {}", response);
     let json: Value = serde_json::from_str(&response)?;
 
     if let Some(results) = json["results"].as_array() {
         if let Some(first_result) = results.first() {
-            if let Some(chinese_name) = first_result["name"].as_str() {
-                return Ok(chinese_name.to_string());
+            if let Some(chinese_name) = first_result[name_field].as_str() {
+                if !chinese_name.is_empty() {
+                    return Ok(chinese_name.to_string());
+                }
             }
         }
     }
@@ -146,10 +244,20 @@ async fn query_tmdb(raw_name: &str, api_key: &str) -> Result<String, Box<dyn Err
     Err("TMDB query failed".into())
 }
 
+fn is_movie_rule(rule: &ArchiveRule) -> bool {
+    if let Some(media_type) = &rule.media_type {
+        return media_type.eq_ignore_ascii_case("movie");
+    }
+    rule.folder_name.to_ascii_lowercase().starts_with("movie")
+}
+
 fn process_files(config: &Config) -> Result<(), Box<dyn Error>> {
     for rule in &config.rules {
         if rule.chinese_name.is_empty() {
-            println!("Skipping folder '{}' as chinese_name is empty", rule.folder_name);
+            println!(
+                "Skipping folder '{}' as chinese_name is empty",
+                rule.folder_name
+            );
             continue;
         }
 
@@ -159,41 +267,99 @@ fn process_files(config: &Config) -> Result<(), Box<dyn Error>> {
             continue;
         }
 
-        let re = Regex::new(&rule.pattern)?;
-        for entry in fs::read_dir(source_folder)? {
+        // 解析目录名本身，以便当单集文件名缺少季号（如 `- 01`）时自动继承目录季号
+        let folder_basename = Path::new(&rule.folder_name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&rule.folder_name);
+        let parsed_folder = parse_media_name(folder_basename);
+        let rule_is_movie = is_movie_rule(rule);
+        let fallback_re = if rule.pattern.is_empty() {
+            None
+        } else {
+            Regex::new(&rule.pattern).ok()
+        };
+
+        for entry in fs::read_dir(&source_folder)? {
             let entry = entry?;
             let path = entry.path();
-            if path.is_file() {
-                if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
-                    if let Some(captures) = re.captures(file_name) {
-                        let season = captures.get(1).map_or("01", |m| m.as_str());
-                        let episode = captures.get(2).map_or("01", |m| m.as_str());
+            if !path.is_file() {
+                continue;
+            }
 
-                        let destination = Path::new(&rule.target_dir)
-                            .join(&rule.chinese_name)
-                            .join(format!("Season {:02}", season.parse::<u32>()?));
+            let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let ext_str = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ext_str.is_empty() || !is_known_media_extension(ext_str) {
+                continue;
+            }
 
-                        fs::create_dir_all(&destination)?;
+            let parsed_file = parse_media_name(file_name);
 
-                        let new_file_name = format!("{} - S{}E{}{}",
-                                                    rule.chinese_name,
-                                                    season,
-                                                    episode,
-                                                    path.extension().map_or_else(|| "".to_string(), |ext| format!(".{}", ext.to_str().unwrap()))
-                        );
+            if rule_is_movie || (parsed_file.media_type == MediaKind::Movie && parsed_folder.season.is_none() && fallback_re.as_ref().and_then(|re| re.captures(file_name)).is_none()) {
+                // 电影归档：<target_dir>/<chinese_name>/<chinese_name> (year).ext
+                let destination = Path::new(&rule.target_dir).join(&rule.chinese_name);
+                fs::create_dir_all(&destination)?;
 
-                        let new_path = destination.join(&new_file_name);
+                let year = parsed_file.year.or(rule.year).or(parsed_folder.year);
+                let new_file_name = match year {
+                    Some(y) => format!("{} ({}).{}", rule.chinese_name, y, ext_str),
+                    None => format!("{}.{}", rule.chinese_name, ext_str),
+                };
 
-                        // Check if the file already exists in the destination
-                        if new_path.exists() {
-                            println!("File already exists, skipping: {:?}", new_path);
-                            continue;
-                        }
+                let new_path = destination.join(&new_file_name);
+                if new_path.exists() {
+                    println!("File already exists, skipping: {:?}", new_path);
+                    continue;
+                }
 
-                        fs::rename(&path, &new_path)?;
-                        println!("Moved {:?} to {:?}", path, new_path);
+                fs::rename(&path, &new_path)?;
+                println!("Moved movie {:?} to {:?}", path, new_path);
+                continue;
+            }
+
+            // 剧集归档：优先使用新解析器的季/集结果，若缺失则回退到 rule.pattern
+            let mut season_num = parsed_file.season.or(parsed_folder.season);
+            let mut episode_num = parsed_file.episode;
+
+            if (season_num.is_none() || episode_num.is_none()) && fallback_re.is_some() {
+                if let Some(captures) = fallback_re.as_ref().unwrap().captures(file_name) {
+                    if season_num.is_none() {
+                        season_num = captures.get(1).and_then(|m| m.as_str().parse::<u32>().ok());
+                    }
+                    if episode_num.is_none() {
+                        episode_num = captures.get(2).and_then(|m| m.as_str().parse::<u32>().ok());
                     }
                 }
+            }
+
+            if let Some(episode) = episode_num {
+                let season = season_num.unwrap_or(1);
+                let destination = Path::new(&rule.target_dir)
+                    .join(&rule.chinese_name)
+                    .join(format!("Season {:02}", season));
+
+                fs::create_dir_all(&destination)?;
+
+                let new_file_name = format!(
+                    "{} - S{:02}E{:02}.{}",
+                    rule.chinese_name, season, episode, ext_str
+                );
+
+                let new_path = destination.join(&new_file_name);
+                if new_path.exists() {
+                    println!("File already exists, skipping: {:?}", new_path);
+                    continue;
+                }
+
+                fs::rename(&path, &new_path)?;
+                println!("Moved episode {:?} to {:?}", path, new_path);
+            } else {
+                println!(
+                    "Skipping '{}' in '{}': unable to determine episode number",
+                    file_name, rule.folder_name
+                );
             }
         }
     }

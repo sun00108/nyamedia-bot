@@ -10,6 +10,7 @@ pub mod scraper;
 pub mod cli_auth;
 pub mod onedrive;
 pub mod media_upload;
+pub mod media_parser;
 
 use std::env;
 use reqwest::Client;
