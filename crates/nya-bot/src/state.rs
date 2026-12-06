@@ -62,4 +62,6 @@ pub enum Command {
     Cancel,
     /// List all media requests.
     RequestList,
+    /// Delete /nyaupload command message immediately.
+    NyaUpload,
 }

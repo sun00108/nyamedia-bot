@@ -5,6 +5,7 @@
 //! 提供的函数：
 //! - `help(bot, msg)`: 处理 `/help` 命令，在群聊中提示查看群简介并自动撤回，在私聊中输出可用命令列表。
 //! - `check_out(bot, msg)`: 处理 `/checkout` 命令，5 秒后自动删除消息。
+//! - `nya_upload(bot, msg)`: 处理 `/nyaupload` 命令，直接删除消息。
 //! - `check_in(bot, msg)`: 处理 `/checkin` 命令，执行反刷屏提示与自动删消息逻辑。
 //! - `chat_id(bot, msg)`: 处理 `/chatid` 命令，仅允许管理员查询当前会话 Chat ID。
 //! - `cancel(bot, dialogue, msg)`: 处理 `/cancel` 命令，终止当前对话状态机。
@@ -64,6 +65,11 @@ pub async fn help(bot: Bot, msg: Message) -> HandlerResult {
 
 pub async fn check_out(bot: Bot, msg: Message) -> HandlerResult {
     tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+    bot.delete_message(msg.chat.id, msg.id).await?;
+    Ok(())
+}
+
+pub async fn nya_upload(bot: Bot, msg: Message) -> HandlerResult {
     bot.delete_message(msg.chat.id, msg.id).await?;
     Ok(())
 }

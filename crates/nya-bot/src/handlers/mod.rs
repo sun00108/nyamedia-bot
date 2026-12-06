@@ -27,6 +27,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync + 'stat
         .branch(case![Command::Help].endpoint(misc::help))
         .branch(case![Command::CheckIn].endpoint(misc::check_in))
         .branch(case![Command::CheckOut].endpoint(misc::check_out))
+        .branch(case![Command::NyaUpload].endpoint(misc::nya_upload))
         .branch(case![Command::ChatID].endpoint(misc::chat_id))
         .branch(case![Command::Register].endpoint(user::register_start))
         .branch(case![Command::PasswordReset].endpoint(user::password_reset))
