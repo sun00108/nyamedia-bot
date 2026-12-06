@@ -34,6 +34,9 @@ jobs:
     - name: Build nyasubworker
       run: cargo build --release --bin nyasubworker
 
+    - name: Build namenya
+      run: cargo build --release --bin namenya
+
     - name: Build Bot
       run: cargo build --release --bin bot
 
@@ -45,6 +48,12 @@ jobs:
       with:
         name: nyasubworker
         path: target/release/nyasubworker
+
+    - name: Upload namenya artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: namenya
+        path: target/release/namenya
 
     - name: Upload bot artifact
       uses: actions/upload-artifact@v4
@@ -63,6 +72,7 @@ jobs:
       run: |
         mkdir -p dist
         cp target/release/nyasubworker dist/nyasubworker-linux-x86_64
+        cp target/release/namenya dist/namenya-linux-x86_64
         cp target/release/bot dist/bot-linux-x86_64
         cp target/release/odlogin dist/odlogin-linux-x86_64
 
@@ -92,12 +102,14 @@ jobs:
             --latest
           gh release upload latest \
             dist/nyasubworker-linux-x86_64 \
+            dist/namenya-linux-x86_64 \
             dist/bot-linux-x86_64 \
             dist/odlogin-linux-x86_64 \
             --clobber
         else
           gh release create latest \
             dist/nyasubworker-linux-x86_64 \
+            dist/namenya-linux-x86_64 \
             dist/bot-linux-x86_64 \
             dist/odlogin-linux-x86_64 \
             --title "$COMMIT_SUBJECT" \

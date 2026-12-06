@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+dotenvy = { workspace = true }
 nya-parser = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
@@ -16,3 +17,7 @@ urlencoding = { workspace = true }
 [[bin]]
 name = "nyasubworker"
 path = "src/bin/nyasubworker.rs"
+
+[[bin]]
+name = "namenya"
+path = "src/bin/namenya.rs"

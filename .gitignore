@@ -13,3 +13,5 @@ static/assets
 *.md
 
 onedrive-session.json
+
+scripts/update.sh
