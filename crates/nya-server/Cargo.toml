@@ -1,0 +1,23 @@
+[package]
+name = "nya-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+actix-files = { workspace = true }
+actix-web = { workspace = true }
+chrono = { workspace = true }
+diesel = { workspace = true }
+hex = { workspace = true }
+hmac = { workspace = true }
+include_dir = { workspace = true }
+jsonwebtoken = { workspace = true }
+log = { workspace = true }
+nya-core = { workspace = true }
+nya-onedrive = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+teloxide = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }

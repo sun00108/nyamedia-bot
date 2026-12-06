@@ -1,15 +1,30 @@
-[package]
-name = "nyamedia-bot"
+[workspace]
+resolver = "2"
+members = [
+    "crates/nya-parser",
+    "crates/nya-core",
+    "crates/nya-onedrive",
+    "crates/nya-folderwatch",
+    "crates/nya-bot",
+    "crates/nya-server",
+    "crates/nya-app",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+[workspace.dependencies]
+nya-parser = { path = "crates/nya-parser" }
+nya-core = { path = "crates/nya-core" }
+nya-onedrive = { path = "crates/nya-onedrive" }
+nya-bot = { path = "crates/nya-bot" }
+nya-server = { path = "crates/nya-server" }
 
-[dependencies]
 teloxide = { version = "0.12", features = ["macros"] }
 log = "0.4"
 pretty_env_logger = "0.4"
-tokio = { version =  "1.8", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.8", features = ["rt-multi-thread", "macros"] }
 
 diesel = { version = "2.1.0", features = ["sqlite"] }
 diesel_migrations = { version = "2.1.0", features = ["sqlite"] }
@@ -17,17 +32,17 @@ dotenvy = "0.15"
 
 actix-web = "4"
 actix-rt = "2.9.0"
+actix-files = "0.6"
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 chrono = { version = "0.4.34", features = ["serde"] }
-reqwest = "0.11.24"
+reqwest = { version = "0.11.24", features = ["json"] }
 
 toml = "0.8.19"
 regex = "1.11.0"
 rand = "0.8.5"
 include_dir = "0.7"
-actix-files = "0.6"
 jsonwebtoken = "9.3.1"
 sha2 = "0.10"
 hmac = "0.12"
@@ -35,24 +50,3 @@ hex = "0.4"
 uuid = { version = "1.8", features = ["v4", "serde"] }
 urlencoding = "2.1.3"
 url = "2.5.7"
-
-[[bin]]
-name = "webhook"
-path = "src/bin/emby_webhook.rs"
-
-[[bin]]
-name = "nyasubworker"
-path = "src/bin/nyasubworker.rs"
-
-
-[[bin]]
-name = "bot"
-path = "src/bin/nyabot.rs"
-
-[[bin]]
-name = "migrate"
-path = "src/bin/migrate.rs"
-
-[[bin]]
-name = "odlogin"
-path = "src/bin/odlogin.rs"

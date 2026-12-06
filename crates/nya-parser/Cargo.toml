@@ -1,0 +1,8 @@
+[package]
+name = "nya-parser"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+regex = { workspace = true }
+serde = { workspace = true }

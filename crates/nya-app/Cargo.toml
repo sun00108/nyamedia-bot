@@ -1,0 +1,21 @@
+[package]
+name = "nya-app"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+actix-rt = { workspace = true }
+actix-web = { workspace = true }
+dotenvy = { workspace = true }
+log = { workspace = true }
+nya-bot = { workspace = true }
+nya-core = { workspace = true }
+nya-server = { workspace = true }
+
+[[bin]]
+name = "bot"
+path = "src/bin/nyabot.rs"
+
+[[bin]]
+name = "webhook"
+path = "src/bin/emby_webhook.rs"

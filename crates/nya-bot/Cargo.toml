@@ -1,0 +1,12 @@
+[package]
+name = "nya-bot"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+diesel = { workspace = true }
+log = { workspace = true }
+nya-core = { workspace = true }
+teloxide = { workspace = true }
+tokio = { workspace = true }

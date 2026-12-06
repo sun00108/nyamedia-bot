@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ "master" ]
 
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -19,7 +22,7 @@ jobs:
 
     - name: Cargo Update
       run: cargo update
-    
+
     - name: Install SQLite for Bot
       run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
 
@@ -27,30 +30,77 @@ jobs:
       run: |
         echo "VITE_BOT_USERNAME=nyamedia_subscription_dev_bot" >> .env
         echo "VITE_REDIRECT_URL=https://request.bangumi.ca" >> .env
-      
-    - name: Build
-      run: cargo build --bin nyasubworker
+
+    - name: Build nyasubworker
+      run: cargo build --release --bin nyasubworker
 
     - name: Build Bot
-      run: cargo build --bin bot
+      run: cargo build --release --bin bot
 
     - name: Build odlogin
-      run: cargo build --bin odlogin
-      
+      run: cargo build --release --bin odlogin
+
     - name: Upload nyasubworker artifact
       uses: actions/upload-artifact@v4
       with:
         name: nyasubworker
-        path: target/debug/nyasubworker
+        path: target/release/nyasubworker
 
     - name: Upload bot artifact
       uses: actions/upload-artifact@v4
       with:
-          name: bot
-          path: target/debug/bot
+        name: bot
+        path: target/release/bot
 
     - name: Upload odlogin artifact
       uses: actions/upload-artifact@v4
       with:
-          name: odlogin
-          path: target/debug/odlogin
+        name: odlogin
+        path: target/release/odlogin
+
+    - name: Prepare release assets
+      if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+      run: |
+        mkdir -p dist
+        cp target/release/nyasubworker dist/nyasubworker-linux-x86_64
+        cp target/release/bot dist/bot-linux-x86_64
+        cp target/release/odlogin dist/odlogin-linux-x86_64
+
+    - name: Publish Latest Release
+      if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        COMMIT_SUBJECT=$(git log -1 --pretty=%s)
+        COMMIT_SHA=$(git rev-parse --short HEAD)
+
+        {
+          git log -1 --pretty=%B
+          echo ""
+          echo "---"
+          echo "Commit: \`${GITHUB_SHA}\` (\`${COMMIT_SHA}\`)"
+          echo "Target: \`x86_64-unknown-linux-gnu\`"
+        } > release_notes.md
+
+        git tag -f latest
+        git push -f origin latest
+
+        if gh release view latest >/dev/null 2>&1; then
+          gh release edit latest \
+            --title "$COMMIT_SUBJECT" \
+            --notes-file release_notes.md \
+            --latest
+          gh release upload latest \
+            dist/nyasubworker-linux-x86_64 \
+            dist/bot-linux-x86_64 \
+            dist/odlogin-linux-x86_64 \
+            --clobber
+        else
+          gh release create latest \
+            dist/nyasubworker-linux-x86_64 \
+            dist/bot-linux-x86_64 \
+            dist/odlogin-linux-x86_64 \
+            --title "$COMMIT_SUBJECT" \
+            --notes-file release_notes.md \
+            --latest
+        fi
